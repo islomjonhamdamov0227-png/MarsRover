@@ -1,0 +1,2334 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Mars Opportunity: Meridiani Planum — 3D Tadqiqot O'yini</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono for NASA Telemetry -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #160c08;
+            font-family: 'Inter', sans-serif;
+            color: #f8fafc;
+        }
+        #game-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            touch-action: none;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* NASA JPL Glassmorphism Panels */
+        .jpl-panel {
+            background: rgba(15, 19, 26, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(251, 146, 60, 0.25);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        }
+        .jpl-panel-cyan {
+            background: rgba(12, 20, 28, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(34, 211, 238, 0.3);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+        }
+        .bar-smooth {
+            transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease;
+        }
+        /* Dust Storm Screen Vignette */
+        #storm-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 5;
+            background: radial-gradient(circle, transparent 40%, rgba(168, 76, 32, 0.55) 100%);
+            opacity: 0;
+            transition: opacity 1.2s ease;
+        }
+        /* Low Battery Pulse Vignette */
+        #lowbat-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 6;
+            background: radial-gradient(circle, transparent 50%, rgba(220, 38, 38, 0.45) 100%);
+            opacity: 0;
+            transition: opacity 0.4s ease;
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 12px rgba(34, 211, 238, 0.45); }
+            50% { box-shadow: 0 0 24px rgba(34, 211, 238, 0.85); }
+        }
+        .scan-ready-glow {
+            animation: pulseGlow 1.5s infinite ease-in-out;
+        }
+        /* Pitch/Roll Horizon Indicator */
+        .horizon-ring {
+            position: relative;
+            width: 52px;
+            height: 52px;
+            border-radius: 50%;
+            overflow: hidden;
+            border: 1.5px solid rgba(251, 146, 60, 0.5);
+            background: #1e293b;
+        }
+        .horizon-sky-ground {
+            position: absolute;
+            width: 140%;
+            height: 140%;
+            left: -20%;
+            top: -20%;
+            background: linear-gradient(to bottom, #7c3a1d 0%, #c26a3b 50%, #3b2016 50%, #1c110c 100%);
+            transition: transform 0.08s linear;
+        }
+        .horizon-reticle {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+        /* Touch D-pad styling */
+        .touch-btn {
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(251, 146, 60, 0.35);
+            backdrop-filter: blur(8px);
+            color: #f8fafc;
+            transition: transform 0.1s, background-color 0.1s;
+        }
+        .touch-btn:active, .touch-btn.active {
+            background: rgba(234, 88, 12, 0.75);
+            transform: scale(0.94);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Three.js WebGL Canvas -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Atmospheric Overlays -->
+    <div id="storm-vignette"></div>
+    <div id="lowbat-vignette"></div>
+
+    <!-- ==================== IN-GAME NASA JPL HUD ==================== -->
+    <div id="hud-layer" class="fixed inset-0 z-20 pointer-events-none hidden flex flex-col justify-between p-2.5 sm:p-4">
+        
+        <!-- TOP BAR -->
+        <div class="flex justify-between items-start gap-2.5">
+            
+            <!-- TOP-LEFT: Telemetry (Battery, Solar, Storm, Tilt) -->
+            <div class="flex flex-col gap-2 w-60 sm:w-80 pointer-events-auto">
+                <div class="jpl-panel rounded-2xl p-3">
+                    <!-- Header -->
+                    <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-white/10">
+                        <div class="flex items-center gap-2">
+                            <span id="status-led" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+                            <span class="font-mono-tech text-[11px] sm:text-xs font-bold tracking-wider text-orange-300 uppercase">MER-B OPPORTUNITY</span>
+                        </div>
+                        <span class="font-mono-tech text-[10px] px-2 py-0.5 rounded bg-orange-500/20 text-orange-200 border border-orange-400/30">
+                            SOL <span id="hud-sol">5111</span>
+                        </span>
+                    </div>
+
+                    <!-- Battery Bar -->
+                    <div class="mb-2.5">
+                        <div class="flex justify-between items-center text-[11px] sm:text-xs mb-1">
+                            <span class="text-slate-300 font-medium flex items-center gap-1.5">
+                                <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                                Batareya
+                            </span>
+                            <span id="hud-battery-text" class="font-mono-tech font-bold text-emerald-300">100.0%</span>
+                        </div>
+                        <div class="w-full h-2.5 bg-slate-950/90 rounded-full overflow-hidden p-0.5 border border-white/10">
+                            <div id="hud-battery-bar" class="bar-smooth h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300" style="width: 100%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Solar Power & Storm Row -->
+                    <div class="grid grid-cols-2 gap-2 mb-2.5">
+                        <div class="bg-slate-900/70 rounded-xl px-2.5 py-1.5 border border-white/5">
+                            <div class="text-[10px] text-slate-400 uppercase tracking-wide">Quyosh energiyasi</div>
+                            <div class="font-mono-tech text-xs sm:text-sm font-bold text-amber-300 mt-0.5">
+                                <span id="hud-solar">140</span> Vt
+                            </div>
+                        </div>
+                        <div class="bg-slate-900/70 rounded-xl px-2.5 py-1.5 border border-white/5">
+                            <div class="text-[10px] text-slate-400 uppercase tracking-wide">Ob-havo</div>
+                            <div id="hud-storm-status" class="font-mono-tech text-xs sm:text-sm font-bold text-sky-300 mt-0.5 truncate">
+                                Sokin
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Artificial Horizon (Pitch/Roll Tilt) & Coordinates -->
+                    <div class="flex items-center gap-3 bg-slate-900/60 rounded-xl p-2 border border-white/5">
+                        <div class="horizon-ring shrink-0" title="Qiyalik va og'ish indikatori">
+                            <div id="horizon-plane" class="horizon-sky-ground"></div>
+                            <div class="horizon-reticle">
+                                <div class="w-7 h-0.5 bg-amber-400/90 rounded-full shadow"></div>
+                            </div>
+                        </div>
+                        <div class="flex-1 grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] sm:text-[11px] font-mono-tech">
+                            <div>
+                                <span class="text-slate-400 block">QIYALIK</span>
+                                <span id="hud-pitch" class="text-slate-100 font-semibold">0.0°</span>
+                            </div>
+                            <div>
+                                <span class="text-slate-400 block">OG'ISH</span>
+                                <span id="hud-roll" class="text-slate-100 font-semibold">0.0°</span>
+                            </div>
+                            <div class="col-span-2 pt-0.5 border-t border-white/10 flex justify-between text-slate-300">
+                                <span>KOORD:</span>
+                                <span id="hud-coords" class="text-orange-200">0m, 0m</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Active Mission Objective Card -->
+                <div class="jpl-panel-cyan rounded-xl px-3 py-2 border-l-4 border-l-cyan-400">
+                    <div class="flex justify-between items-center mb-0.5">
+                        <span class="text-[10px] font-mono-tech uppercase tracking-wider text-cyan-300 font-bold">Missiya Maqsadi</span>
+                        <span id="hud-samples-badge" class="font-mono-tech text-[11px] font-bold text-white bg-cyan-500/20 px-2 py-0.5 rounded-full border border-cyan-400/30">0 / 6</span>
+                    </div>
+                    <p id="hud-objective" class="text-[11px] sm:text-xs text-slate-200 leading-snug">
+                        Meridiani Planum hududidagi 6 ta noyob geologik namunani toping va skanerlang.
+                    </p>
+                </div>
+            </div>
+
+            <!-- TOP-RIGHT: Controls Bar, 2D Radar & Science Data -->
+            <div class="flex flex-col items-end gap-2 pointer-events-auto">
+                <!-- Quick Utility Buttons -->
+                <div class="flex items-center gap-1.5">
+                    <button id="btn-headlights" title="Chiroqlar (F)" class="jpl-panel hover:bg-slate-800/80 px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition active:scale-95">
+                        <svg id="icon-light" class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+                        <span class="hidden sm:inline text-slate-200">Chiroq</span>
+                    </button>
+                    <button id="btn-touch-toggle" title="Ekran tugmalari" class="jpl-panel hover:bg-slate-800/80 px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition active:scale-95">
+                        <svg class="w-4 h-4 text-orange-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                        <span class="hidden sm:inline text-slate-200">Sensor</span>
+                    </button>
+                    <button id="btn-mute" title="Ovozni yoqish/o'chirish" class="jpl-panel hover:bg-slate-800/80 p-2 rounded-xl transition active:scale-95">
+                        <svg id="icon-sound-on" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                        <svg id="icon-sound-off" class="w-4 h-4 text-rose-400 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+                    </button>
+                </div>
+
+                <!-- Live 2D Radar / Minimap -->
+                <div class="jpl-panel rounded-2xl p-2.5 flex flex-col items-center gap-2">
+                    <div class="relative w-28 h-28 sm:w-36 sm:h-36 rounded-full overflow-hidden border-2 border-orange-400/40 bg-[#140d0a] shadow-inner">
+                        <canvas id="radar-canvas" width="144" height="144" class="w-full h-full"></canvas>
+                        <div class="absolute top-1 left-1/2 -translate-x-1/2 font-mono-tech text-[9px] font-bold text-orange-300/80">SH</div>
+                    </div>
+                    <div class="w-full space-y-1 px-1 font-mono-tech text-[11px]">
+                        <div class="flex justify-between items-center">
+                            <span class="text-slate-400">Bufer:</span>
+                            <span id="hud-buffer" class="text-cyan-300 font-bold">0 MB</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-slate-400">Yerga uzatildi:</span>
+                            <span id="hud-transmitted" class="text-emerald-300 font-bold">0 MB</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-slate-400">Ball:</span>
+                            <span id="hud-score" class="text-amber-300 font-bold">0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CENTER-TOP NOTIFICATION TOAST -->
+        <div id="toast-container" class="fixed top-24 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-2 w-11/12 max-w-md">
+            <div id="toast-banner" class="hidden jpl-panel border-amber-400/60 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-amber-100 text-center shadow-xl"></div>
+        </div>
+
+        <!-- SCAN PROGRESS BAR (Center Screen when scanning) -->
+        <div id="scan-progress-box" class="hidden fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 jpl-panel-cyan rounded-2xl p-4 w-64 sm:w-72 text-center pointer-events-none">
+            <div class="font-mono-tech text-xs text-cyan-300 uppercase tracking-widest mb-1 animate-pulse">Spektrometr Skanerlamoqda</div>
+            <div id="scan-target-name" class="text-sm font-bold text-white mb-2.5">Hematit Namunasi</div>
+            <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-cyan-400/30 p-0.5">
+                <div id="scan-progress-bar" class="h-full bg-gradient-to-r from-cyan-400 to-sky-300 rounded-full" style="width: 0%;"></div>
+            </div>
+            <div id="scan-percent-text" class="font-mono-tech text-[11px] text-cyan-200 mt-1.5">0%</div>
+        </div>
+
+        <!-- BOTTOM BAR: Speedometer, Action Prompts & Controls -->
+        <div class="flex flex-col items-center gap-2 w-full">
+            
+            <!-- Dynamic Contextual Action Buttons (Clickable & Keyboard-mapped) -->
+            <div class="flex flex-wrap justify-center gap-2 pointer-events-auto">
+                <button id="btn-scan-action" class="hidden scan-ready-glow bg-cyan-600/90 hover:bg-cyan-500 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 border border-cyan-300/60 transition active:scale-95">
+                    <span class="font-mono-tech bg-slate-950/50 px-1.5 py-0.5 rounded text-[11px]">E / SPACE</span>
+                    <span id="btn-scan-label">Namunani skanerlash</span>
+                </button>
+                <button id="btn-transmit-action" class="hidden bg-amber-600/90 hover:bg-amber-500 text-white px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 border border-amber-300/60 transition active:scale-95 shadow-lg">
+                    <span class="font-mono-tech bg-slate-950/50 px-1.5 py-0.5 rounded text-[11px]">R</span>
+                    <span>Yerga uzatish (<span id="btn-transmit-mb">0</span> MB)</span>
+                </button>
+            </div>
+
+            <!-- Speedometer & Key Hints -->
+            <div class="jpl-panel rounded-2xl px-4 py-2 flex items-center gap-4 sm:gap-6 pointer-events-auto">
+                <div class="flex items-baseline gap-1.5">
+                    <span id="hud-speed" class="font-mono-tech text-xl sm:text-2xl font-bold text-white w-14 text-right">0.0</span>
+                    <span class="font-mono-tech text-[11px] text-orange-300 uppercase">km/s</span>
+                </div>
+                <div class="h-6 w-px bg-white/15 hidden sm:block"></div>
+                <div class="hidden sm:flex items-center gap-3 text-[11px] text-slate-300 font-mono-tech">
+                    <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded border border-white/15 text-orange-200">WASD</kbd> Yurish</span>
+                    <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded border border-white/15 text-orange-200">SHIFT</kbd> Tezlashtirish</span>
+                    <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded border border-white/15 text-cyan-200">E</kbd> Skaner</span>
+                    <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded border border-white/15 text-amber-200">R</kbd> Uzatish</span>
+                    <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded border border-white/15 text-slate-200">F</kbd> Chiroq</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== ON-SCREEN TOUCH CONTROLS ==================== -->
+    <div id="touch-controls" class="hidden fixed bottom-20 inset-x-4 z-25 pointer-events-none flex justify-between items-end">
+        <!-- Left D-Pad -->
+        <div class="grid grid-cols-3 gap-1.5 pointer-events-auto w-36 h-36">
+            <div></div>
+            <button data-key="forward" class="touch-btn rounded-xl flex items-center justify-center text-lg font-bold">▲</button>
+            <div></div>
+            <button data-key="left" class="touch-btn rounded-xl flex items-center justify-center text-lg font-bold">◀</button>
+            <button data-key="backward" class="touch-btn rounded-xl flex items-center justify-center text-lg font-bold">▼</button>
+            <button data-key="right" class="touch-btn rounded-xl flex items-center justify-center text-lg font-bold">▶</button>
+        </div>
+        <!-- Right Boost Button -->
+        <div class="flex flex-col gap-2 pointer-events-auto">
+            <button data-key="boost" class="touch-btn px-4 py-3 rounded-xl font-mono-tech text-xs font-bold text-amber-300">TURBO</button>
+        </div>
+    </div>
+
+    <!-- ==================== START SCREEN MODAL ==================== -->
+    <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-gradient-to-b from-[#160b07]/85 via-[#1c0f0a]/80 to-[#0c0705]/92 backdrop-blur-md">
+        <div class="jpl-panel rounded-3xl max-w-xl w-full p-6 sm:p-8 text-center border border-orange-400/40 shadow-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-400/35 text-orange-300 font-mono-tech text-[11px] uppercase tracking-widest mb-4">
+                <span class="w-2 h-2 rounded-full bg-orange-400 animate-ping"></span>
+                NASA JPL • MER-B MISSIYASI
+            </div>
+            <h1 class="text-2xl sm:text-4xl font-extrabold tracking-tight text-white mb-2">
+                MARS <span class="text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-amber-300">OPPORTUNITY</span>
+            </h1>
+            <div class="font-mono-tech text-xs sm:text-sm text-orange-200/80 tracking-widest uppercase mb-5">
+                MERIDIANI PLANUM • 3D TADQIQOT
+            </div>
+
+            <p class="text-slate-300 text-xs sm:text-sm leading-relaxed mb-6 text-left bg-slate-950/60 p-4 rounded-2xl border border-white/10">
+                Siz Mars sayyorasining <b>Meridiani Planum</b> tekisligidagi afsonaviy <b>Opportunity</b> marsoxodini boshqaryapsiz. Vazifangiz: qadimiy suv izlari, hematit "ko'k mevalar" va meteoritlardan iborat <b>6 ta ilmiy namunani</b> topib, lazer spektrometri yordamida skanerlash hamda ma'lumotlarni Yerga uzatish.
+                <br><br>
+                <span class="text-amber-300 font-semibold">Diqqat:</span> Chang bo'ronlari quyosh panellari quvvatini keskin kamaytiradi. Batareyani oqilona boshqaring!
+            </p>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-6 text-[11px] font-mono-tech text-slate-300">
+                <div class="bg-slate-900/70 p-2 rounded-xl border border-white/10">
+                    <div class="text-orange-300 font-bold">WASD / ▲▼◀▶</div>
+                    <div>Harakatlanish</div>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-xl border border-white/10">
+                    <div class="text-cyan-300 font-bold">E / SPACE</div>
+                    <div>Skanerlash</div>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-xl border border-white/10">
+                    <div class="text-amber-300 font-bold">R / F</div>
+                    <div>Uzatish / Chiroq</div>
+                </div>
+                <div class="bg-slate-900/70 p-2 rounded-xl border border-white/10">
+                    <div class="text-emerald-300 font-bold">SICHQONCHA</div>
+                    <div>Kamera / Zoom</div>
+                </div>
+            </div>
+
+            <button id="btn-start-mission" class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-orange-600 via-amber-600 to-orange-500 hover:from-orange-500 hover:to-amber-400 text-white font-bold text-sm sm:text-base tracking-wider uppercase shadow-[0_0_25px_rgba(234,88,12,0.5)] transition transform hover:scale-[1.02] active:scale-[0.98]">
+                MISSIYANI BOSHLASH
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== GAME OVER (BATTERY DEPLETED) MODAL ==================== -->
+    <div id="gameover-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+        <div class="jpl-panel rounded-3xl max-w-md w-full p-6 sm:p-8 text-center border border-rose-500/40">
+            <div class="font-mono-tech text-xs text-rose-400 uppercase tracking-widest mb-2">ALOQA UZILDI • SOL 5111</div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-3">Batareya Tugadi</h2>
+            <blockquote class="italic text-amber-200/90 text-sm sm:text-base bg-slate-950/70 p-4 rounded-2xl border border-amber-500/20 mb-5">
+                "Batareya tugadi va qorong'u tushmoqda..."
+                <span class="block text-[11px] text-slate-400 not-italic mt-1.5 font-mono-tech">— NASA Opportunity (MER-B) so'nggi signali</span>
+            </blockquote>
+            <div class="grid grid-cols-2 gap-3 mb-6 font-mono-tech text-xs">
+                <div class="bg-slate-900/80 p-3 rounded-xl border border-white/10">
+                    <div class="text-slate-400">NAMUNALAR</div>
+                    <div id="go-samples" class="text-lg font-bold text-cyan-300 mt-0.5">0 / 6</div>
+                </div>
+                <div class="bg-slate-900/80 p-3 rounded-xl border border-white/10">
+                    <div class="text-slate-400">UMUMIY BALL</div>
+                    <div id="go-score" class="text-lg font-bold text-amber-300 mt-0.5">0</div>
+                </div>
+            </div>
+            <button id="btn-restart-go" class="w-full py-3 rounded-xl bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold uppercase tracking-wider transition active:scale-95">
+                QAYTA BOSHLASH
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== MISSION COMPLETE MODAL ==================== -->
+    <div id="victory-screen" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+        <div class="jpl-panel-cyan rounded-3xl max-w-md w-full p-6 sm:p-8 text-center border border-emerald-400/50">
+            <div class="inline-block px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-mono-tech text-xs uppercase tracking-widest mb-3">
+                MISSIYA MUVAFFAQIYATLI YAKUNLANDI
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-extrabold text-white mb-2">Meridiani Planum Tadqiq Qilindi!</h2>
+            <p class="text-slate-300 text-xs sm:text-sm mb-5">
+                Barcha 6 ta noyob Mars namunasi muvaffaqiyatli skanerlandi. NASA JPL olimlari sizning topilmalaringizdan hayratda!
+            </p>
+            <div class="grid grid-cols-2 gap-3 mb-6 font-mono-tech text-xs">
+                <div class="bg-slate-900/80 p-3 rounded-xl border border-white/10">
+                    <div class="text-slate-400">UZATILGAN MA'LUMOT</div>
+                    <div id="vic-data" class="text-lg font-bold text-emerald-300 mt-0.5">0 MB</div>
+                </div>
+                <div class="bg-slate-900/80 p-3 rounded-xl border border-white/10">
+                    <div class="text-slate-400">UMUMIY BALL</div>
+                    <div id="vic-score" class="text-lg font-bold text-amber-300 mt-0.5">0</div>
+                </div>
+            </div>
+            <div class="flex flex-col gap-2.5">
+                <button id="btn-freeroam" class="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 text-white font-bold uppercase tracking-wider text-xs sm:text-sm transition active:scale-95">
+                    ERKIN SAYOHATNI DAVOM ETTIRISH
+                </button>
+                <button id="btn-restart-vic" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold uppercase tracking-wider text-xs transition active:scale-95">
+                    YANGI MISSIYA BOSHLASH
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== GAME ENGINE SCRIPT ==================== -->
+    <script>
+    (function() {
+        'use strict';
+
+        // =========================================================================
+        // 1. PROCEDURAL MARS TERRAIN MATH (MULTI-OCTAVE NOISE + CRATERS)
+        // =========================================================================
+        const WORLD_SIZE = 280;
+        const HALF_WORLD = WORLD_SIZE / 2;
+
+        // Deterministic hash for 2D value noise
+        function hash2D(ix, iz) {
+            let n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
+            return n - Math.floor(n);
+        }
+
+        function smoothNoise2D(x, z) {
+            const ix = Math.floor(x);
+            const iz = Math.floor(z);
+            const fx = x - ix;
+            const fz = z - iz;
+            const ux = fx * fx * (3 - 2 * fx);
+            const uz = fz * fz * (3 - 2 * fz);
+
+            const a = hash2D(ix, iz);
+            const b = hash2D(ix + 1, iz);
+            const c = hash2D(ix, iz + 1);
+            const d = hash2D(ix + 1, iz + 1);
+
+            return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+        }
+
+        function fbm(x, z) {
+            let val = 0;
+            let amp = 0.5;
+            let freq = 1.0;
+            for (let i = 0; i < 4; i++) {
+                val += amp * (smoothNoise2D(x * freq, z * freq) * 2 - 1);
+                freq *= 2.05;
+                amp *= 0.48;
+            }
+            return val;
+        }
+
+        // Iconic Meridiani Planum craters (x, z, radius, depth)
+        const CRATERS = [
+            { x: 42,  z: -35, r: 22, depth: 3.8 }, // Eagle-like crater
+            { x: -55, z: -48, r: 30, depth: 5.2 }, // Endurance-like crater
+            { x: -38, z: 54,  r: 25, depth: 4.1 }, // Victoria rim sector
+            { x: 64,  z: 58,  r: 19, depth: 3.2 },
+            { x: 12,  z: -78, r: 16, depth: 2.6 },
+            { x: -82, z: 8,   r: 20, depth: 3.5 }
+        ];
+
+        function getTerrainHeight(x, z) {
+            // Broad rolling dunes & plains
+            let h = fbm(x * 0.014, z * 0.014) * 5.2;
+            // Secondary rocky ridges
+            h += fbm(x * 0.045 + 17.3, z * 0.045 - 9.1) * 1.15;
+            // Subtle wind ripples
+            h += Math.sin(x * 0.22 + z * 0.14) * 0.14;
+
+            // Flatten landing pad slightly near origin (0, 0)
+            const distOrigin = Math.hypot(x, z);
+            if (distOrigin < 14) {
+                const blend = Math.max(0, (14 - distOrigin) / 14);
+                h *= (1 - blend * 0.72);
+            }
+
+            // Carve craters with raised ejecta rims
+            for (let i = 0; i < CRATERS.length; i++) {
+                const c = CRATERS[i];
+                const d = Math.hypot(x - c.x, z - c.z);
+                if (d < c.r * 1.45) {
+                    const norm = d / c.r;
+                    if (norm < 1.0) {
+                        // Parabolic bowl
+                        const bowl = (norm * norm - 1.0) * c.depth;
+                        h += bowl;
+                    } else {
+                        // Raised rim tapering outward
+                        const rimT = (norm - 1.0) / 0.45;
+                        const rim = Math.sin(rimT * Math.PI) * (c.depth * 0.28) * (1 - rimT);
+                        h += rim;
+                    }
+                }
+            }
+            return h;
+        }
+
+        function getTerrainNormal(x, z) {
+            const eps = 0.65;
+            const hL = getTerrainHeight(x - eps, z);
+            const hR = getTerrainHeight(x + eps, z);
+            const hD = getTerrainHeight(x, z - eps);
+            const hU = getTerrainHeight(x, z + eps);
+            return new THREE.Vector3(hL - hR, 2 * eps, hD - hU).normalize();
+        }
+
+        // =========================================================================
+        // 2. PROCEDURAL TEXTURES (NO EXTERNAL IMAGE URLs NEEDED)
+        // =========================================================================
+        function createMarsRegolithTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#8a6b5e';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Fine regolith grain & pebbles
+            for (let i = 0; i < 18000; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const s = Math.random() * 2.4 + 0.5;
+                const v = Math.floor(110 + (Math.random() - 0.5) * 70);
+                ctx.fillStyle = `rgb(${v + 18}, ${v}, ${v - 12})`;
+                ctx.fillRect(x, y, s, s);
+            }
+            // Subtle wind streaks
+            ctx.strokeStyle = 'rgba(220, 150, 100, 0.08)';
+            ctx.lineWidth = 3;
+            for (let i = 0; i < 60; i++) {
+                const y = Math.random() * 512;
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.bezierCurveTo(170, y + 12, 340, y - 12, 512, y);
+                ctx.stroke();
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(22, 22);
+            return tex;
+        }
+
+        function createSolarPanelTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            // Deep photovoltaic navy-black
+            ctx.fillStyle = '#0e1726';
+            ctx.fillRect(0, 0, 256, 256);
+
+            // Individual silicon cells
+            const cols = 8, rows = 12;
+            const cw = 256 / cols, ch = 256 / rows;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    ctx.fillStyle = (r + c) % 2 === 0 ? '#142238' : '#111d30';
+                    ctx.fillRect(c * cw + 2, r * ch + 2, cw - 4, ch - 4);
+                    // Metallic silver busbar lines
+                    ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+                    ctx.fillRect(c * cw + cw * 0.48, r * ch + 2, 1.5, ch - 4);
+                }
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        function createGoldFoilTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#d49b27';
+            ctx.fillRect(0, 0, 256, 256);
+            // Crinkled MLI thermal blanket facets
+            for (let i = 0; i < 450; i++) {
+                const x = Math.random() * 256;
+                const y = Math.random() * 256;
+                const r = 4 + Math.random() * 14;
+                const bright = Math.random() > 0.5 ? 'rgba(255,225,130,0.32)' : 'rgba(130,75,10,0.28)';
+                ctx.fillStyle = bright;
+                ctx.beginPath();
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + r, y + (Math.random() - 0.5) * r);
+                ctx.lineTo(x + (Math.random() - 0.5) * r, y + r);
+                ctx.closePath();
+                ctx.fill();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        function createSkyTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 32;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            const grad = ctx.createLinearGradient(0, 0, 0, 512);
+            grad.addColorStop(0.0, '#4f2414'); // Upper Martian zenith
+            grad.addColorStop(0.32, '#8c4223');
+            grad.addColorStop(0.50, '#c86f3e'); // Butterscotch horizon
+            grad.addColorStop(0.58, '#d98a55');
+            grad.addColorStop(1.0, '#783c20');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 32, 512);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // =========================================================================
+        // 3. PROCEDURAL WEB AUDIO API ENGINE (MARS WIND, MOTOR, LASER, DSN)
+        // =========================================================================
+        class MarsAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+                this.initialized = false;
+                this.windGain = null;
+                this.windFilter = null;
+                this.motorOsc = null;
+                this.motorGain = null;
+                this.lastPingTime = 0;
+            }
+
+            init() {
+                if (this.initialized) return;
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioCtx();
+
+                    // Master Gain
+                    this.masterGain = this.ctx.createGain();
+                    this.masterGain.gain.value = this.muted ? 0 : 0.7;
+                    this.masterGain.connect(this.ctx.destination);
+
+                    // 1. Martian Wind Ambience (Filtered Noise)
+                    const bufferSize = this.ctx.sampleRate * 3;
+                    const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                    const output = noiseBuffer.getChannelData(0);
+                    let lastOut = 0.0;
+                    for (let i = 0; i < bufferSize; i++) {
+                        const white = Math.random() * 2 - 1;
+                        output[i] = (lastOut + (0.04 * white)) / 1.04;
+                        lastOut = output[i];
+                        output[i] *= 2.8;
+                    }
+                    const whiteNoise = this.ctx.createBufferSource();
+                    whiteNoise.buffer = noiseBuffer;
+                    whiteNoise.loop = true;
+
+                    this.windFilter = this.ctx.createBiquadFilter();
+                    this.windFilter.type = 'bandpass';
+                    this.windFilter.frequency.value = 260;
+                    this.windFilter.Q.value = 1.4;
+
+                    this.windGain = this.ctx.createGain();
+                    this.windGain.gain.value = 0.08;
+
+                    whiteNoise.connect(this.windFilter);
+                    this.windFilter.connect(this.windGain);
+                    this.windGain.connect(this.masterGain);
+                    whiteNoise.start(0);
+
+                    // 2. Electric Rover Wheel Motor Hum
+                    this.motorOsc = this.ctx.createOscillator();
+                    this.motorOsc.type = 'triangle';
+                    this.motorOsc.frequency.value = 55;
+
+                    const motorFilter = this.ctx.createBiquadFilter();
+                    motorFilter.type = 'lowpass';
+                    motorFilter.frequency.value = 220;
+
+                    this.motorGain = this.ctx.createGain();
+                    this.motorGain.gain.value = 0.0;
+
+                    this.motorOsc.connect(motorFilter);
+                    motorFilter.connect(this.motorGain);
+                    this.motorGain.connect(this.masterGain);
+                    this.motorOsc.start(0);
+
+                    this.initialized = true;
+                } catch (e) {
+                    console.warn('Web Audio API ishga tushmadi:', e);
+                }
+            }
+
+            resume() {
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            setMuted(mute) {
+                this.muted = mute;
+                if (this.masterGain && this.ctx) {
+                    this.masterGain.gain.setTargetAtTime(mute ? 0 : 0.7, this.ctx.currentTime, 0.05);
+                }
+            }
+
+            updateContinuous(speedRatio, stormIntensity) {
+                if (!this.initialized || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                // Scale wind with storm
+                const targetWindGain = 0.06 + stormIntensity * 0.28;
+                const targetWindFreq = 220 + stormIntensity * 420;
+                this.windGain.gain.setTargetAtTime(targetWindGain, now, 0.2);
+                this.windFilter.frequency.setTargetAtTime(targetWindFreq, now, 0.2);
+
+                // Scale electric wheel servo hum with speed
+                const absSpeed = Math.min(1.3, Math.abs(speedRatio));
+                const targetMotorGain = absSpeed > 0.02 ? (0.025 + absSpeed * 0.065) : 0.0;
+                const targetMotorFreq = 58 + absSpeed * 95;
+                this.motorGain.gain.setTargetAtTime(targetMotorGain, now, 0.08);
+                this.motorOsc.frequency.setTargetAtTime(targetMotorFreq, now, 0.08);
+            }
+
+            playProximityPing() {
+                if (!this.initialized || this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                if (now - this.lastPingTime < 1.35) return;
+                this.lastPingTime = now;
+
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1180, now);
+                osc.frequency.exponentialRampToValueAtTime(1420, now + 0.09);
+
+                gain.gain.setValueAtTime(0.06, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.24);
+            }
+
+            playScanPulse(progress) {
+                if (!this.initialized || this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(340 + progress * 560, now);
+
+                gain.gain.setValueAtTime(0.055, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.15);
+            }
+
+            playScanComplete() {
+                if (!this.initialized || this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const freqs = [523.25, 659.25, 783.99, 1046.5];
+                freqs.forEach((f, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(f, now + idx * 0.08);
+                    gain.gain.setValueAtTime(0.08, now + idx * 0.08);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.28);
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start(now + idx * 0.08);
+                    osc.stop(now + idx * 0.08 + 0.3);
+                });
+            }
+
+            playTransmitDSN() {
+                if (!this.initialized || this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const tones = [880, 1174, 987, 1318, 1567, 1318];
+                tones.forEach((f, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'square';
+                    osc.frequency.setValueAtTime(f, now + i * 0.07);
+                    gain.gain.setValueAtTime(0.035, now + i * 0.07);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.06);
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start(now + i * 0.07);
+                    osc.stop(now + i * 0.07 + 0.065);
+                });
+            }
+
+            playClick() {
+                if (!this.initialized || this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(660, now);
+                gain.gain.setValueAtTime(0.05, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+                osc.connect(gain);
+                gain.connect(this.masterGain);
+                osc.start(now);
+                osc.stop(now + 0.07);
+            }
+        }
+
+        // =========================================================================
+        // 4. MAIN GAME APPLICATION STATE & SCENE
+        // =========================================================================
+        const audio = new MarsAudioEngine();
+
+        let scene, camera, renderer, sunLight, hemiLight, skyMesh;
+        let dustPoints, dustGeo;
+        let roverGroup, roverBodyPivot, pancamHead, hgaDish, armShoulder, armElbow, laserBeam, laserLight;
+        let headlights = [];
+        let headlightLensMeshes = [];
+        let steeringPivots = [];
+        let wheelMeshes = [];
+        let wheelDustPool = [];
+        let obstacles = []; // { x, z, r }
+        let poiList = [];
+
+        // Camera Orbit State
+        let camYaw = Math.PI; // behind rover
+        let camPitch = 0.34;
+        let camDist = 7.8;
+        let isDraggingCam = false;
+        let lastPointerX = 0, lastPointerY = 0;
+        let lastManualCamTime = 0;
+
+        // Input State
+        const keys = {
+            forward: false,
+            backward: false,
+            left: false,
+            right: false,
+            boost: false
+        };
+
+        // Game & Rover Physics State
+        const state = {
+            started: false,
+            paused: false,
+            gameOver: false,
+            victoryShown: false,
+            freeRoam: false,
+
+            x: 0,
+            z: 0,
+            heading: 0, // radians, 0 = -Z
+            speed: 0,
+            steerAngle: 0,
+            pitchDeg: 0,
+            rollDeg: 0,
+
+            battery: 100,
+            solarWatts: 140,
+            headlightsOn: false,
+
+            // Science
+            scannedCount: 0,
+            bufferMB: 0,
+            transmittedMB: 0,
+            score: 0,
+
+            // Scanning sequence
+            isScanning: false,
+            scanTarget: null,
+            scanProgress: 0,
+            lastScanBeep: 0,
+
+            // Transmission visual
+            transmitAnimTimer: 0,
+
+            // Dust Storm Cycle
+            stormClock: 0,
+            stormIntensity: 0, // 0 = clear, 1 = full dust storm
+            stormPhase: 'Sokin', // 'Sokin' | 'Ogohlantirish' | 'Chang bo\'roni'
+            stormNotified: ''
+        };
+
+        // 6 Iconic Meridiani Planum Scientific Targets
+        const SCIENCE_TARGETS_DEF = [
+            {
+                id: 0,
+                name: 'Hematit "Ko\'k Mevalar"',
+                desc: 'Suv ishtirokida hosil bo\'lgan temir oksidi sharchalari.',
+                x: 24, z: -22,
+                color: 0x60a5fa,
+                type: 'blueberries',
+                mb: 45,
+                points: 250
+            },
+            {
+                id: 1,
+                name: 'Temir Meteorit ("Heat Shield")',
+                desc: 'Mars yuzasida topilgan noyob nikelli temir meteoriti.',
+                x: -34, z: -28,
+                color: 0xf59e0b,
+                type: 'meteorite',
+                mb: 60,
+                points: 350
+            },
+            {
+                id: 2,
+                name: 'Qadimiy Suv Izlari',
+                desc: 'Qatlamli sulfat jinslarida qadimiy oqim belgilari.',
+                x: 52, z: 34,
+                color: 0x22d3ee,
+                type: 'layered',
+                mb: 55,
+                points: 300
+            },
+            {
+                id: 3,
+                name: 'Krater Jinsi (Endurance)',
+                desc: 'Chuqur zarba krateri chetidagi bazalt va mineral qatlami.',
+                x: -54, z: 42,
+                color: 0xfb7185,
+                type: 'crater_rock',
+                mb: 50,
+                points: 300
+            },
+            {
+                id: 4,
+                name: 'Yarozit Mineral Namunasi',
+                desc: 'Faqat kislotali suvli muhitda shakllanuvchi noyob mineral.',
+                x: 6, z: -64,
+                color: 0xfacc15,
+                type: 'mineral',
+                mb: 65,
+                points: 400
+            },
+            {
+                id: 5,
+                name: 'Qadimiy Cho\'kindi Qatlam',
+                desc: 'Meridiani Planumning eng qadimiy geologik tarixi.',
+                x: -72, z: -4,
+                color: 0x34d399,
+                type: 'layered',
+                mb: 70,
+                points: 450
+            }
+        ];
+
+        // =========================================================================
+        // 5. BUILD 3D SCENE, TERRAIN, ROCKS & POIS
+        // =========================================================================
+        function initThree() {
+            const canvas = document.getElementById('game-canvas');
+            renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0xc46b3b, 0.0085);
+
+            camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.2, 420);
+
+            // Sky Dome
+            const skyGeo = new THREE.SphereGeometry(320, 32, 24);
+            const skyMat = new THREE.MeshBasicMaterial({
+                map: createSkyTexture(),
+                side: THREE.BackSide,
+                fog: false
+            });
+            skyMesh = new THREE.Mesh(skyGeo, skyMat);
+            scene.add(skyMesh);
+
+            // Martian Sunlight & Ambient
+            hemiLight = new THREE.HemisphereLight(0xf3b488, 0x5c2c18, 0.65);
+            scene.add(hemiLight);
+
+            sunLight = new THREE.DirectionalLight(0xffe1c2, 1.85);
+            sunLight.position.set(70, 85, -45);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 10;
+            sunLight.shadow.camera.far = 260;
+            const d = 55;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            sunLight.shadow.bias = -0.0005;
+            scene.add(sunLight);
+            scene.add(sunLight.target);
+
+            buildTerrain();
+            buildRocksAndOutcrops();
+            buildScientificPOIs();
+            buildOpportunityRover();
+            buildDustParticles();
+            buildWheelDustPool();
+        }
+
+        function buildTerrain() {
+            const segments = 144;
+            const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, segments, segments);
+            geo.rotateX(-Math.PI / 2);
+
+            const pos = geo.attributes.position;
+            const colors = new Float32Array(pos.count * 3);
+
+            const cOchre = new THREE.Color(0xc96e3d);
+            const cRust = new THREE.Color(0xa64a28);
+            const cBasalt = new THREE.Color(0x523125);
+            const cDustLight = new THREE.Color(0xdc8c58);
+            const tmpColor = new THREE.Color();
+
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                const y = getTerrainHeight(x, z);
+                pos.setY(i, y);
+
+                // Vertex color variation by elevation & micro-noise
+                const n = smoothNoise2D(x * 0.08, z * 0.08);
+                if (y < -1.2) {
+                    // Darker basaltic crater floors
+                    tmpColor.copy(cBasalt).lerp(cRust, Math.max(0, (y + 4) / 3));
+                } else if (y > 2.2) {
+                    // Dusty ochre ridges
+                    tmpColor.copy(cOchre).lerp(cDustLight, Math.min(1, (y - 2.2) / 3.5));
+                } else {
+                    tmpColor.copy(cRust).lerp(cOchre, n);
+                }
+
+                // Subtle hematite dark streaks
+                const streak = smoothNoise2D(x * 0.03 + 50, z * 0.03 - 20);
+                if (streak < 0.28) {
+                    tmpColor.lerp(cBasalt, 0.35);
+                }
+
+                colors[i * 3] = tmpColor.r;
+                colors[i * 3 + 1] = tmpColor.g;
+                colors[i * 3 + 2] = tmpColor.b;
+            }
+
+            geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+            geo.computeVertexNormals();
+
+            const regolithTex = createMarsRegolithTexture();
+            const mat = new THREE.MeshStandardMaterial({
+                vertexColors: true,
+                map: regolithTex,
+                bumpMap: regolithTex,
+                bumpScale: 0.22,
+                roughness: 0.94,
+                metalness: 0.04
+            });
+
+            const terrainMesh = new THREE.Mesh(geo, mat);
+            terrainMesh.receiveShadow = true;
+            scene.add(terrainMesh);
+        }
+
+        function buildRocksAndOutcrops() {
+            const rockMatDark = new THREE.MeshStandardMaterial({ color: 0x5c3628, roughness: 0.9, metalness: 0.08 });
+            const rockMatRust = new THREE.MeshStandardMaterial({ color: 0x8d472c, roughness: 0.92, metalness: 0.05 });
+            const rockGeoBase = new THREE.DodecahedronGeometry(1, 1);
+
+            // Deterministic pseudo-random rocks
+            let seed = 42;
+            const rand = () => {
+                seed = (seed * 16807) % 2147483647;
+                return (seed - 1) / 2147483646;
+            };
+
+            for (let i = 0; i < 165; i++) {
+                const rx = (rand() - 0.5) * (WORLD_SIZE - 30);
+                const rz = (rand() - 0.5) * (WORLD_SIZE - 30);
+
+                // Keep spawn area and POI zones clear
+                if (Math.hypot(rx, rz) < 11) continue;
+                let tooClosePOI = false;
+                for (const p of SCIENCE_TARGETS_DEF) {
+                    if (Math.hypot(rx - p.x, rz - p.z) < 6.5) { tooClosePOI = true; break; }
+                }
+                if (tooClosePOI) continue;
+
+                const isLarge = rand() > 0.78;
+                const sx = isLarge ? (1.1 + rand() * 1.6) : (0.35 + rand() * 0.65);
+                const sy = isLarge ? (0.6 + rand() * 1.0) : (0.22 + rand() * 0.45);
+                const sz = isLarge ? (1.0 + rand() * 1.5) : (0.35 + rand() * 0.65);
+
+                const mesh = new THREE.Mesh(rockGeoBase, rand() > 0.45 ? rockMatDark : rockMatRust);
+                const ry = getTerrainHeight(rx, rz);
+                mesh.position.set(rx, ry + sy * 0.35, rz);
+                mesh.scale.set(sx, sy, sz);
+                mesh.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+
+                if (isLarge) {
+                    obstacles.push({ x: rx, z: rz, r: Math.max(sx, sz) * 0.85 });
+                }
+            }
+        }
+
+        function buildScientificPOIs() {
+            poiList = [];
+            SCIENCE_TARGETS_DEF.forEach((def) => {
+                const group = new THREE.Group();
+                const y = getTerrainHeight(def.x, def.z);
+                group.position.set(def.x, y, def.z);
+
+                // Unique geological formation mesh
+                if (def.type === 'blueberries') {
+                    // Cluster of bluish-grey hematite spherules on bedrock slab
+                    const slab = new THREE.Mesh(
+                        new THREE.CylinderGeometry(1.4, 1.7, 0.45, 7),
+                        new THREE.MeshStandardMaterial({ color: 0x7c4832, roughness: 0.9 })
+                    );
+                    slab.position.y = 0.15;
+                    slab.castShadow = true;
+                    slab.receiveShadow = true;
+                    group.add(slab);
+
+                    const berryMat = new THREE.MeshStandardMaterial({ color: 0x4b6285, roughness: 0.35, metalness: 0.65 });
+                    for (let i = 0; i < 14; i++) {
+                        const b = new THREE.Mesh(new THREE.SphereGeometry(0.11 + (i % 3) * 0.03, 10, 10), berryMat);
+                        const ang = i * 1.3;
+                        const rad = 0.25 + (i % 5) * 0.22;
+                        b.position.set(Math.cos(ang) * rad, 0.38, Math.sin(ang) * rad);
+                        group.add(b);
+                    }
+                } else if (def.type === 'meteorite') {
+                    // Metallic pitted iron meteorite
+                    const met = new THREE.Mesh(
+                        new THREE.DodecahedronGeometry(0.95, 1),
+                        new THREE.MeshStandardMaterial({ color: 0x5c534c, roughness: 0.38, metalness: 0.85 })
+                    );
+                    met.scale.set(1.2, 0.72, 0.95);
+                    met.position.y = 0.55;
+                    met.castShadow = true;
+                    group.add(met);
+                } else if (def.type === 'layered') {
+                    // Layered sedimentary outcrop
+                    const mat1 = new THREE.MeshStandardMaterial({ color: 0xb66a44, roughness: 0.88 });
+                    const mat2 = new THREE.MeshStandardMaterial({ color: 0xd5966a, roughness: 0.85 });
+                    for (let l = 0; l < 4; l++) {
+                        const layer = new THREE.Mesh(
+                            new THREE.BoxGeometry(2.2 - l * 0.28, 0.28, 1.5 - l * 0.18),
+                            l % 2 === 0 ? mat1 : mat2
+                        );
+                        layer.position.set(l * 0.08, 0.15 + l * 0.25, 0);
+                        layer.rotation.y = l * 0.12;
+                        layer.castShadow = true;
+                        layer.receiveShadow = true;
+                        group.add(layer);
+                    }
+                } else {
+                    // Crystalline / mineral rock cluster
+                    const base = new THREE.Mesh(
+                        new THREE.DodecahedronGeometry(1.05, 0),
+                        new THREE.MeshStandardMaterial({ color: 0x6e3b2a, roughness: 0.85 })
+                    );
+                    base.scale.set(1.2, 0.7, 1.1);
+                    base.position.y = 0.4;
+                    base.castShadow = true;
+                    group.add(base);
+
+                    const crysMat = new THREE.MeshStandardMaterial({
+                        color: def.color,
+                        emissive: def.color,
+                        emissiveIntensity: 0.35,
+                        roughness: 0.25,
+                        metalness: 0.4
+                    });
+                    for (let k = 0; k < 5; k++) {
+                        const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), crysMat);
+                        c.position.set(Math.cos(k * 1.25) * 0.5, 0.75 + (k % 2) * 0.15, Math.sin(k * 1.25) * 0.45);
+                        c.scale.set(0.6, 1.4, 0.6);
+                        group.add(c);
+                    }
+                }
+
+                // Glowing Target Ring Beacon on the ground
+                const ringGeo = new THREE.RingGeometry(1.75, 2.05, 32);
+                ringGeo.rotateX(-Math.PI / 2);
+                const ringMat = new THREE.MeshBasicMaterial({
+                    color: def.color,
+                    side: THREE.DoubleSide,
+                    transparent: true,
+                    opacity: 0.75
+                });
+                const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+                ringMesh.position.y = 0.22;
+                group.add(ringMesh);
+
+                // Vertical faint holo-beacon beam (makes POIs discoverable across dunes)
+                const beamGeo = new THREE.CylinderGeometry(0.08, 0.45, 11, 12, 1, true);
+                const beamMat = new THREE.MeshBasicMaterial({
+                    color: def.color,
+                    transparent: true,
+                    opacity: 0.24,
+                    side: THREE.DoubleSide,
+                    depthWrite: false
+                });
+                const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+                beamMesh.position.y = 5.5;
+                group.add(beamMesh);
+
+                scene.add(group);
+                poiList.push({
+                    ...def,
+                    y,
+                    scanned: false,
+                    group,
+                    ringMesh,
+                    beamMesh
+                });
+            });
+        }
+
+        // =========================================================================
+        // 6. BUILD DETAILED NASA OPPORTUNITY (MER-B) 3D ROVER MODEL
+        // =========================================================================
+        function buildOpportunityRover() {
+            roverGroup = new THREE.Group();
+            roverBodyPivot = new THREE.Group();
+            roverGroup.add(roverBodyPivot);
+
+            const goldMat = new THREE.MeshStandardMaterial({
+                map: createGoldFoilTexture(),
+                color: 0xf4c44e,
+                metalness: 0.78,
+                roughness: 0.34
+            });
+            const solarMat = new THREE.MeshStandardMaterial({
+                map: createSolarPanelTexture(),
+                metalness: 0.45,
+                roughness: 0.25
+            });
+            const titaniumMat = new THREE.MeshStandardMaterial({
+                color: 0xcbd5e1,
+                metalness: 0.75,
+                roughness: 0.35
+            });
+            const darkMetalMat = new THREE.MeshStandardMaterial({
+                color: 0x262b33,
+                metalness: 0.6,
+                roughness: 0.55
+            });
+            const whiteThermalMat = new THREE.MeshStandardMaterial({
+                color: 0xf1f5f9,
+                metalness: 0.15,
+                roughness: 0.45
+            });
+
+            // 1. Warm Electronics Box (WEB) - Golden Thermal Foil Body
+            const webBody = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.52, 1.45), goldMat);
+            webBody.position.set(0, 0.72, 0.05);
+            webBody.castShadow = true;
+            webBody.receiveShadow = true;
+            roverBodyPivot.add(webBody);
+
+            // Front angled nose plate
+            const nose = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 0.35), goldMat);
+            nose.position.set(0, 0.72, -0.78);
+            nose.castShadow = true;
+            roverBodyPivot.add(nose);
+
+            // 2. Iconic Unfolded Solar Panel Wings (Triangular/Trapezoid Deck)
+            const solarDeckCenter = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.06, 1.65), solarMat);
+            solarDeckCenter.position.set(0, 1.02, 0.05);
+            solarDeckCenter.castShadow = true;
+            solarDeckCenter.receiveShadow = true;
+            roverBodyPivot.add(solarDeckCenter);
+
+            // Left & Right Unfolded Solar Wings
+            const wingGeo = new THREE.BoxGeometry(0.88, 0.05, 1.35);
+            const leftWing = new THREE.Mesh(wingGeo, solarMat);
+            leftWing.position.set(-1.08, 1.01, 0.18);
+            leftWing.rotation.z = 0.05;
+            leftWing.castShadow = true;
+            roverBodyPivot.add(leftWing);
+
+            const rightWing = new THREE.Mesh(wingGeo, solarMat);
+            rightWing.position.set(1.08, 1.01, 0.18);
+            rightWing.rotation.z = -0.05;
+            rightWing.castShadow = true;
+            roverBodyPivot.add(rightWing);
+
+            // Rear Tail Solar Panel
+            const tailWing = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.05, 0.65), solarMat);
+            tailWing.position.set(0, 1.01, 1.15);
+            tailWing.castShadow = true;
+            roverBodyPivot.add(tailWing);
+
+            // 3. Rocker-Bogie Suspension Frame & 6 Rugged Wheels
+            wheelMeshes = [];
+            steeringPivots = [];
+            const wheelZPositions = [-0.88, 0.02, 0.92];
+            const wheelXOffset = 0.92;
+
+            [-1, 1].forEach((side) => {
+                // Main rocker strut
+                const rockerBar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 1.95), titaniumMat);
+                rockerBar.position.set(side * 0.78, 0.52, 0.02);
+                rockerBar.castShadow = true;
+                roverBodyPivot.add(rockerBar);
+
+                // Cross axle connectors to body
+                const crossBar = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.42, 8), titaniumMat);
+                crossBar.rotation.z = Math.PI / 2;
+                crossBar.position.set(side * 0.62, 0.64, -0.15);
+                roverBodyPivot.add(crossBar);
+
+                wheelZPositions.forEach((wz, idx) => {
+                    // Vertical leg strut
+                    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.032, 0.42, 8), titaniumMat);
+                    leg.position.set(side * wheelXOffset, 0.42, wz);
+                    roverBodyPivot.add(leg);
+
+                    // Steering pivot (front idx=0 and rear idx=2 steer oppositely!)
+                    const steerPivot = new THREE.Group();
+                    steerPivot.position.set(side * wheelXOffset, 0.28, wz);
+                    roverBodyPivot.add(steerPivot);
+
+                    if (idx === 0 || idx === 2) {
+                        steeringPivots.push({ group: steerPivot, dir: idx === 0 ? 1 : -0.75 });
+                    }
+
+                    // Wheel Hub + Tire + Treads
+                    const wheelGrp = new THREE.Group();
+                    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.24, 18), darkMetalMat);
+                    tire.rotation.z = Math.PI / 2;
+                    tire.castShadow = true;
+                    wheelGrp.add(tire);
+
+                    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.26, 10), titaniumMat);
+                    hub.rotation.z = Math.PI / 2;
+                    wheelGrp.add(hub);
+
+                    // Visible grouser treads for rotation clarity
+                    for (let t = 0; t < 6; t++) {
+                        const ang = (t / 6) * Math.PI * 2;
+                        const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.035, 0.05), titaniumMat);
+                        cleat.position.set(0, Math.cos(ang) * 0.28, Math.sin(ang) * 0.28);
+                        cleat.rotation.x = ang;
+                        wheelGrp.add(cleat);
+                    }
+
+                    steerPivot.add(wheelGrp);
+                    wheelMeshes.push(wheelGrp);
+                });
+            });
+
+            // 4. Tall Pancam Mast Assembly (PMA) with Twin Cameras
+            const mastPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 1.05, 10), whiteThermalMat);
+            mastPole.position.set(0.22, 1.54, -0.58);
+            mastPole.castShadow = true;
+            roverBodyPivot.add(mastPole);
+
+            pancamHead = new THREE.Group();
+            pancamHead.position.set(0.22, 2.08, -0.58);
+            roverBodyPivot.add(pancamHead);
+
+            const cameraBar = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.22), whiteThermalMat);
+            cameraBar.castShadow = true;
+            pancamHead.add(cameraBar);
+
+            const lensMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.4, metalness: 0.9, roughness: 0.1 });
+            [-0.14, 0.14].forEach((lx) => {
+                const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.08, 12), darkMetalMat);
+                bezel.rotation.x = Math.PI / 2;
+                bezel.position.set(lx, 0, -0.12);
+                pancamHead.add(bezel);
+
+                const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.09, 12), lensMat);
+                lens.rotation.x = Math.PI / 2;
+                lens.position.set(lx, 0, -0.125);
+                pancamHead.add(lens);
+            });
+
+            // 5. High-Gain Antenna (HGA) Dish & Low-Gain Antenna
+            const hgaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.35, 8), titaniumMat);
+            hgaBase.position.set(-0.36, 1.2, 0.45);
+            roverBodyPivot.add(hgaBase);
+
+            hgaDish = new THREE.Group();
+            hgaDish.position.set(-0.36, 1.42, 0.45);
+            roverBodyPivot.add(hgaDish);
+
+            const dishMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.08, 0.12, 18), whiteThermalMat);
+            dishMesh.rotation.x = -0.65;
+            dishMesh.castShadow = true;
+            hgaDish.add(dishMesh);
+
+            const dishFeed = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 6), darkMetalMat);
+            dishFeed.rotation.x = -0.65;
+            dishFeed.position.set(0, 0.08, -0.08);
+            hgaDish.add(dishFeed);
+
+            // Low-gain antenna rod
+            const lgaRod = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.85, 6), titaniumMat);
+            lgaRod.position.set(0.45, 1.45, 0.65);
+            roverBodyPivot.add(lgaRod);
+
+            // 6. Front Robotic Arm (IDD) + Cyan Laser Spectrometer
+            armShoulder = new THREE.Group();
+            armShoulder.position.set(-0.24, 0.72, -0.92);
+            roverBodyPivot.add(armShoulder);
+
+            const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.62), titaniumMat);
+            upperArm.position.set(0, 0, -0.31);
+            upperArm.castShadow = true;
+            armShoulder.add(upperArm);
+
+            armElbow = new THREE.Group();
+            armElbow.position.set(0, 0, -0.62);
+            armShoulder.add(armElbow);
+
+            const foreArm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.52), goldMat);
+            foreArm.position.set(0, 0, -0.26);
+            armElbow.add(foreArm);
+
+            const turretHead = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.14, 10), darkMetalMat);
+            turretHead.position.set(0, -0.02, -0.54);
+            armElbow.add(turretHead);
+
+            // Cyan Spectrometer Laser Beam (hidden until scanning)
+            const laserGeo = new THREE.CylinderGeometry(0.018, 0.045, 2.2, 8);
+            laserGeo.translate(0, -1.1, 0);
+            const laserMat = new THREE.MeshBasicMaterial({
+                color: 0x22d3ee,
+                transparent: true,
+                opacity: 0.85
+            });
+            laserBeam = new THREE.Mesh(laserGeo, laserMat);
+            laserBeam.position.set(0, -0.05, -0.54);
+            laserBeam.visible = false;
+            armElbow.add(laserBeam);
+
+            laserLight = new THREE.PointLight(0x22d3ee, 0, 7);
+            laserLight.position.set(0, -0.5, -0.54);
+            armElbow.add(laserLight);
+
+            // Default stowed arm pose
+            armShoulder.rotation.x = 0.45;
+            armElbow.rotation.x = -1.15;
+
+            // 7. LED Headlights (Toggleable with F)
+            headlights = [];
+            headlightLensMeshes = [];
+            [-0.32, 0.32].forEach((hx) => {
+                const bulbMat = new THREE.MeshStandardMaterial({
+                    color: 0xfef08a,
+                    emissive: 0xfef08a,
+                    emissiveIntensity: 0.0
+                });
+                const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), bulbMat);
+                bulb.position.set(hx, 0.82, -0.96);
+                roverBodyPivot.add(bulb);
+                headlightLensMeshes.push(bulb);
+
+                const spot = new THREE.SpotLight(0xfff5d6, 0, 32, Math.PI / 4.5, 0.45, 1.2);
+                spot.position.set(hx, 0.85, -0.98);
+                const target = new THREE.Object3D();
+                target.position.set(hx * 1.4, -0.5, -14);
+                roverBodyPivot.add(target);
+                spot.target = target;
+                roverBodyPivot.add(spot);
+                headlights.push(spot);
+            });
+
+            // Position rover on terrain
+            roverGroup.position.set(0, getTerrainHeight(0, 0), 0);
+            scene.add(roverGroup);
+        }
+
+        // =========================================================================
+        // 7. AMBIENT DUST PARTICLES & WHEEL DUST PUFFS
+        // =========================================================================
+        function buildDustParticles() {
+            const count = 750;
+            dustGeo = new THREE.BufferGeometry();
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 90;
+                positions[i * 3 + 1] = Math.random() * 22;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+            }
+            dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const dustMat = new THREE.PointsMaterial({
+                color: 0xe6a170,
+                size: 0.24,
+                transparent: true,
+                opacity: 0.45,
+                depthWrite: false
+            });
+            dustPoints = new THREE.Points(dustGeo, dustMat);
+            scene.add(dustPoints);
+        }
+
+        function buildWheelDustPool() {
+            wheelDustPool = [];
+            const puffGeo = new THREE.SphereGeometry(0.22, 6, 6);
+            for (let i = 0; i < 28; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: 0xc26e41,
+                    transparent: true,
+                    opacity: 0,
+                    depthWrite: false
+                });
+                const mesh = new THREE.Mesh(puffGeo, mat);
+                mesh.visible = false;
+                scene.add(mesh);
+                wheelDustPool.push({ mesh, life: 0, vx: 0, vy: 0, vz: 0 });
+            }
+        }
+
+        let nextDustIdx = 0;
+        let dustSpawnAccum = 0;
+        function spawnWheelDust(worldPos, speed) {
+            const p = wheelDustPool[nextDustIdx];
+            nextDustIdx = (nextDustIdx + 1) % wheelDustPool.length;
+            p.mesh.position.copy(worldPos);
+            p.mesh.position.y += 0.16;
+            p.mesh.scale.setScalar(0.6);
+            p.mesh.material.opacity = 0.42;
+            p.mesh.visible = true;
+            p.life = 1.0;
+            p.vx = (Math.random() - 0.5) * 0.9;
+            p.vy = 0.5 + Math.abs(speed) * 0.08;
+            p.vz = (Math.random() - 0.5) * 0.9;
+        }
+
+        // =========================================================================
+        // 8. UI HELPERS & NOTIFICATIONS
+        // =========================================================================
+        let toastTimeout = null;
+        function showToast(msg, borderClass = 'border-amber-400/60') {
+            const el = document.getElementById('toast-banner');
+            el.textContent = msg;
+            el.className = `jpl-panel ${borderClass} px-4 py-2 rounded-full text-xs sm:text-sm font-semibold text-amber-100 text-center shadow-xl`;
+            el.classList.remove('hidden');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                el.classList.add('hidden');
+            }, 3400);
+        }
+
+        function toggleHeadlights() {
+            state.headlightsOn = !state.headlightsOn;
+            audio.playClick();
+            headlights.forEach(s => s.intensity = state.headlightsOn ? 2.6 : 0);
+            headlightLensMeshes.forEach(m => m.material.emissiveIntensity = state.headlightsOn ? 2.0 : 0);
+            const icon = document.getElementById('icon-light');
+            icon.classList.toggle('text-amber-300', state.headlightsOn);
+            icon.classList.toggle('text-slate-400', !state.headlightsOn);
+            showToast(state.headlightsOn ? 'LED chiroqlar yoqildi' : 'LED chiroqlar o\'chirildi');
+        }
+
+        function getNearestUnscannedPOI() {
+            let best = null;
+            let bestDist = Infinity;
+            for (const p of poiList) {
+                if (p.scanned) continue;
+                const d = Math.hypot(state.x - p.x, state.z - p.z);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = p;
+                }
+            }
+            return { poi: best, dist: bestDist };
+        }
+
+        function startScanningIfPossible() {
+            if (!state.started || state.gameOver || state.isScanning) return;
+            const { poi, dist } = getNearestUnscannedPOI();
+            if (poi && dist <= 8.5) {
+                state.isScanning = true;
+                state.scanTarget = poi;
+                state.scanProgress = 0;
+                state.lastScanBeep = 0;
+                document.getElementById('scan-target-name').textContent = poi.name;
+                document.getElementById('scan-progress-box').classList.remove('hidden');
+                showToast(`Skanerlanmoqda: ${poi.name}`, 'border-cyan-400/70');
+            } else {
+                showToast('Yaqin atrofda skanerlanmagan namuna yo\'q (8.5m ichida yaqinlashing)');
+            }
+        }
+
+        function transmitDataToEarth() {
+            if (!state.started || state.gameOver) return;
+            if (state.bufferMB <= 0) {
+                showToast('Yerga uzatish uchun buferda yangi ma\'lumot yo\'q');
+                return;
+            }
+            const mb = state.bufferMB;
+            const bonus = mb * 4;
+            state.transmittedMB += mb;
+            state.bufferMB = 0;
+            state.score += bonus;
+            state.battery = Math.max(2, state.battery - 2.5);
+            state.transmitAnimTimer = 2.2;
+
+            audio.playTransmitDSN();
+            showToast(`Yerga ${mb} MB ilmiy ma'lumot uzatildi! (+${bonus} ball)`, 'border-emerald-400/70');
+        }
+
+        function resetMission() {
+            state.x = 0;
+            state.z = 0;
+            state.heading = 0;
+            state.speed = 0;
+            state.steerAngle = 0;
+            state.battery = 100;
+            state.solarWatts = 140;
+            state.scannedCount = 0;
+            state.bufferMB = 0;
+            state.transmittedMB = 0;
+            state.score = 0;
+            state.isScanning = false;
+            state.scanTarget = null;
+            state.scanProgress = 0;
+            state.stormClock = 0;
+            state.stormIntensity = 0;
+            state.stormPhase = 'Sokin';
+            state.stormNotified = '';
+            state.gameOver = false;
+            state.victoryShown = false;
+            state.freeRoam = false;
+            state.started = true;
+
+            camYaw = Math.PI;
+            camPitch = 0.34;
+
+            poiList.forEach(p => {
+                p.scanned = false;
+                p.ringMesh.material.color.setHex(p.color);
+                p.ringMesh.material.opacity = 0.75;
+                p.beamMesh.visible = true;
+            });
+
+            document.getElementById('gameover-screen').classList.add('hidden');
+            document.getElementById('victory-screen').classList.add('hidden');
+            document.getElementById('scan-progress-box').classList.add('hidden');
+            document.getElementById('hud-layer').classList.remove('hidden');
+            showToast('Meridiani Planum missiyasi boshlandi! 6 ta namunani toping.');
+        }
+
+        // =========================================================================
+        // 9. INPUT LISTENERS (KEYBOARD, MOUSE ORBIT, WHEEL, TOUCH)
+        // =========================================================================
+        function setupInputs() {
+            window.addEventListener('keydown', (e) => {
+                if (!state.started || state.gameOver) return;
+                const k = e.key.toLowerCase();
+                if (k === 'w' || e.key === 'ArrowUp') keys.forward = true;
+                if (k === 's' || e.key === 'ArrowDown') keys.backward = true;
+                if (k === 'a' || e.key === 'ArrowLeft') keys.left = true;
+                if (k === 'd' || e.key === 'ArrowRight') keys.right = true;
+                if (e.key === 'Shift') keys.boost = true;
+
+                if (k === 'e' || e.code === 'Space') {
+                    e.preventDefault();
+                    startScanningIfPossible();
+                }
+                if (k === 'f') toggleHeadlights();
+                if (k === 'r') transmitDataToEarth();
+            });
+
+            window.addEventListener('keyup', (e) => {
+                const k = e.key.toLowerCase();
+                if (k === 'w' || e.key === 'ArrowUp') keys.forward = false;
+                if (k === 's' || e.key === 'ArrowDown') keys.backward = false;
+                if (k === 'a' || e.key === 'ArrowLeft') keys.left = false;
+                if (k === 'd' || e.key === 'ArrowRight') keys.right = false;
+                if (e.key === 'Shift') keys.boost = false;
+            });
+
+            // Pointer Drag for Camera Orbit
+            const canvas = document.getElementById('game-canvas');
+            canvas.addEventListener('pointerdown', (e) => {
+                isDraggingCam = true;
+                lastPointerX = e.clientX;
+                lastPointerY = e.clientY;
+            });
+            window.addEventListener('pointermove', (e) => {
+                if (!isDraggingCam) return;
+                const dx = e.clientX - lastPointerX;
+                const dy = e.clientY - lastPointerY;
+                lastPointerX = e.clientX;
+                lastPointerY = e.clientY;
+
+                camYaw -= dx * 0.0055;
+                camPitch = Math.max(0.12, Math.min(1.18, camPitch + dy * 0.0045));
+                lastManualCamTime = performance.now();
+            });
+            window.addEventListener('pointerup', () => { isDraggingCam = false; });
+
+            canvas.addEventListener('wheel', (e) => {
+                camDist = Math.max(4.5, Math.min(16, camDist + e.deltaY * 0.006));
+            }, { passive: true });
+
+            // HUD Buttons
+            document.getElementById('btn-start-mission').addEventListener('click', () => {
+                audio.init();
+                audio.resume();
+                document.getElementById('start-screen').classList.add('hidden');
+                resetMission();
+                // Auto-enable touch pad on small screens
+                if (window.innerWidth < 768) {
+                    document.getElementById('touch-controls').classList.remove('hidden');
+                }
+            });
+
+            document.getElementById('btn-restart-go').addEventListener('click', () => {
+                audio.resume();
+                resetMission();
+            });
+            document.getElementById('btn-restart-vic').addEventListener('click', () => {
+                audio.resume();
+                resetMission();
+            });
+            document.getElementById('btn-freeroam').addEventListener('click', () => {
+                state.freeRoam = true;
+                document.getElementById('victory-screen').classList.add('hidden');
+                showToast('Erkin sayohat rejimi faollashtirildi!');
+            });
+
+            document.getElementById('btn-headlights').addEventListener('click', toggleHeadlights);
+            document.getElementById('btn-scan-action').addEventListener('click', startScanningIfPossible);
+            document.getElementById('btn-transmit-action').addEventListener('click', transmitDataToEarth);
+
+            document.getElementById('btn-mute').addEventListener('click', () => {
+                audio.init();
+                audio.setMuted(!audio.muted);
+                document.getElementById('icon-sound-on').classList.toggle('hidden', audio.muted);
+                document.getElementById('icon-sound-off').classList.toggle('hidden', !audio.muted);
+            });
+
+            document.getElementById('btn-touch-toggle').addEventListener('click', () => {
+                document.getElementById('touch-controls').classList.toggle('hidden');
+            });
+
+            // On-screen touch buttons
+            document.querySelectorAll('.touch-btn').forEach(btn => {
+                const keyName = btn.getAttribute('data-key');
+                const press = (e) => {
+                    e.preventDefault();
+                    keys[keyName] = true;
+                    btn.classList.add('active');
+                };
+                const release = (e) => {
+                    e.preventDefault();
+                    keys[keyName] = false;
+                    btn.classList.remove('active');
+                };
+                btn.addEventListener('pointerdown', press);
+                btn.addEventListener('pointerup', release);
+                btn.addEventListener('pointerleave', release);
+                btn.addEventListener('pointercancel', release);
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        // =========================================================================
+        // 10. 2D RADAR / MINIMAP RENDERER
+        // =========================================================================
+        const radarCanvas = document.getElementById('radar-canvas');
+        const radarCtx = radarCanvas.getContext('2d');
+
+        function drawRadar(time) {
+            const w = radarCanvas.width;
+            const h = radarCanvas.height;
+            const cx = w / 2;
+            const cy = h / 2;
+            const scale = 0.68; // pixels per world meter
+
+            radarCtx.clearRect(0, 0, w, h);
+
+            // Concentric radar rings
+            radarCtx.strokeStyle = 'rgba(251, 146, 60, 0.22)';
+            radarCtx.lineWidth = 1;
+            [22, 44, 66].forEach(r => {
+                radarCtx.beginPath();
+                radarCtx.arc(cx, cy, r, 0, Math.PI * 2);
+                radarCtx.stroke();
+            });
+            // Crosshairs
+            radarCtx.beginPath();
+            radarCtx.moveTo(cx, 6); radarCtx.lineTo(cx, h - 6);
+            radarCtx.moveTo(6, cy); radarCtx.lineTo(w - 6, cy);
+            radarCtx.stroke();
+
+            // Craters relative to rover
+            radarCtx.strokeStyle = 'rgba(180, 100, 60, 0.4)';
+            CRATERS.forEach(c => {
+                const rx = cx + (c.x - state.x) * scale;
+                const ry = cy + (c.z - state.z) * scale;
+                radarCtx.beginPath();
+                radarCtx.arc(rx, ry, c.r * scale, 0, Math.PI * 2);
+                radarCtx.stroke();
+            });
+
+            // Scientific Targets
+            const pulse = 0.5 + 0.5 * Math.sin(time * 0.006);
+            poiList.forEach(p => {
+                let dx = (p.x - state.x) * scale;
+                let dy = (p.z - state.z) * scale;
+                const dist = Math.hypot(dx, dy);
+                const maxR = cx - 8;
+                let clamped = false;
+                if (dist > maxR) {
+                    dx = (dx / dist) * maxR;
+                    dy = (dy / dist) * maxR;
+                    clamped = true;
+                }
+                const px = cx + dx;
+                const py = cy + dy;
+
+                if (p.scanned) {
+                    radarCtx.fillStyle = '#34d399';
+                    radarCtx.beginPath();
+                    radarCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+                    radarCtx.fill();
+                } else {
+                    radarCtx.fillStyle = clamped ? 'rgba(34, 211, 238, 0.7)' : '#22d3ee';
+                    radarCtx.beginPath();
+                    radarCtx.arc(px, py, 3.5 + pulse * 2.2, 0, Math.PI * 2);
+                    radarCtx.fill();
+                }
+            });
+
+            // Rover Heading Cone (Center)
+            radarCtx.save();
+            radarCtx.translate(cx, cy);
+            radarCtx.rotate(-state.heading);
+            radarCtx.fillStyle = 'rgba(251, 146, 60, 0.28)';
+            radarCtx.beginPath();
+            radarCtx.moveTo(0, 0);
+            radarCtx.arc(0, 0, 26, -Math.PI / 2 - 0.42, -Math.PI / 2 + 0.42);
+            radarCtx.closePath();
+            radarCtx.fill();
+
+            // Rover center arrow
+            radarCtx.fillStyle = '#f97316';
+            radarCtx.beginPath();
+            radarCtx.moveTo(0, -6);
+            radarCtx.lineTo(4.5, 5);
+            radarCtx.lineTo(-4.5, 5);
+            radarCtx.closePath();
+            radarCtx.fill();
+            radarCtx.restore();
+        }
+
+        // =========================================================================
+        // 11. MAIN SIMULATION & ANIMATION LOOP (60FPS)
+        // =========================================================================
+        let lastTime = 0;
+        const upVec = new THREE.Vector3(0, 1, 0);
+        const tmpQuatHeading = new THREE.Quaternion();
+        const tmpQuatTilt = new THREE.Quaternion();
+        const tmpTargetQuat = new THREE.Quaternion();
+        const tmpWheelPos = new THREE.Vector3();
+
+        function updateStormCycle(dt) {
+            // 95-second smooth Martian weather cycle
+            state.stormClock = (state.stormClock + dt) % 95;
+            let targetIntensity = 0;
+            if (state.stormClock < 48) {
+                targetIntensity = 0.0;
+                state.stormPhase = 'Sokin';
+            } else if (state.stormClock < 60) {
+                targetIntensity = 0.32;
+                state.stormPhase = 'Ogohlantirish';
+                if (state.stormNotified !== 'warn') {
+                    state.stormNotified = 'warn';
+                    showToast('OGOHLANTIRISH: Chang bo\'roni yaqinlashmoqda! Quvvatni tejang.', 'border-orange-500/80');
+                }
+            } else if (state.stormClock < 84) {
+                targetIntensity = 1.0;
+                state.stormPhase = 'Chang bo\'roni!';
+                if (state.stormNotified !== 'storm') {
+                    state.stormNotified = 'storm';
+                    showToast('CHANG BO\'RONI! Quyosh panellari quvvati keskin pasaydi.', 'border-rose-500/80');
+                }
+            } else {
+                targetIntensity = 0.15;
+                state.stormPhase = 'Tinchlanmoqda';
+                if (state.stormNotified !== 'clear') {
+                    state.stormNotified = 'clear';
+                    showToast('Bo\'ron tinchlanmoqda. Quyosh energiyasi tiklanmoqda.', 'border-emerald-400/60');
+                }
+            }
+
+            state.stormIntensity += (targetIntensity - state.stormIntensity) * Math.min(1, dt * 0.65);
+
+            // Visual Atmosphere Response
+            scene.fog.density = 0.008 + state.stormIntensity * 0.032;
+            const fogColor = new THREE.Color(0xc46b3b).lerp(new THREE.Color(0x8e3c1b), state.stormIntensity);
+            scene.fog.color.copy(fogColor);
+            sunLight.intensity = 1.85 - state.stormIntensity * 1.15;
+            hemiLight.intensity = 0.65 - state.stormIntensity * 0.25;
+            document.getElementById('storm-vignette').style.opacity = (state.stormIntensity * 0.95).toFixed(2);
+        }
+
+        function updateRoverPhysics(dt, time) {
+            // Stop rover gently while actively scanning
+            const maxSpeed = keys.boost ? 11.5 : 7.2;
+            const accel = keys.boost ? 14.0 : 8.5;
+
+            if (!state.isScanning && state.started && !state.gameOver) {
+                if (keys.forward) {
+                    state.speed = Math.min(maxSpeed, state.speed + accel * dt);
+                } else if (keys.backward) {
+                    state.speed = Math.max(-4.5, state.speed - accel * 0.85 * dt);
+                } else {
+                    // Natural Mars regolith rolling friction
+                    state.speed *= Math.max(0, 1 - 4.2 * dt);
+                    if (Math.abs(state.speed) < 0.05) state.speed = 0;
+                }
+
+                // Steering (supports in-place pivot turn like real Opportunity!)
+                const steerInput = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+                state.steerAngle += (steerInput * 0.48 - state.steerAngle) * Math.min(1, dt * 8);
+
+                if (steerInput !== 0) {
+                    const turnRate = Math.abs(state.speed) > 0.4 ? (state.speed >= 0 ? 1.45 : -1.2) : 1.05;
+                    state.heading += steerInput * turnRate * dt;
+                }
+            } else {
+                state.speed *= Math.max(0, 1 - 6.0 * dt);
+                state.steerAngle *= Math.max(0, 1 - 6.0 * dt);
+            }
+
+            // Advance position
+            const moveX = -Math.sin(state.heading) * state.speed * dt;
+            const moveZ = -Math.cos(state.heading) * state.speed * dt;
+            let nextX = state.x + moveX;
+            let nextZ = state.z + moveZ;
+
+            // Keep inside Meridiani Planum perimeter
+            const bound = HALF_WORLD - 12;
+            nextX = Math.max(-bound, Math.min(bound, nextX));
+            nextZ = Math.max(-bound, Math.min(bound, nextZ));
+
+            // Simple collision push-out from large boulders
+            for (let i = 0; i < obstacles.length; i++) {
+                const ob = obstacles[i];
+                const dx = nextX - ob.x;
+                const dz = nextZ - ob.z;
+                const dist = Math.hypot(dx, dz);
+                const minDist = ob.r + 1.15;
+                if (dist < minDist && dist > 0.001) {
+                    const push = (minDist - dist);
+                    nextX += (dx / dist) * push;
+                    nextZ += (dz / dist) * push;
+                    state.speed *= 0.45;
+                }
+            }
+
+            state.x = nextX;
+            state.z = nextZ;
+
+            // Align Rover Height, Pitch & Roll to Mars Terrain Normal
+            const groundY = getTerrainHeight(state.x, state.z);
+            const normal = getTerrainNormal(state.x, state.z);
+
+            roverGroup.position.set(state.x, groundY, state.z);
+
+            tmpQuatHeading.setFromAxisAngle(upVec, state.heading);
+            tmpQuatTilt.setFromUnitVectors(upVec, normal);
+            tmpTargetQuat.copy(tmpQuatTilt).multiply(tmpQuatHeading);
+            roverGroup.quaternion.slerp(tmpTargetQuat, Math.min(1, dt * 9));
+
+            // Compute human-readable Pitch & Roll degrees for HUD Horizon
+            const forwardVec = new THREE.Vector3(-Math.sin(state.heading), 0, -Math.cos(state.heading));
+            const rightVec = new THREE.Vector3(Math.cos(state.heading), 0, -Math.sin(state.heading));
+            state.pitchDeg = Math.asin(Math.max(-1, Math.min(1, -normal.dot(forwardVec)))) * (180 / Math.PI);
+            state.rollDeg = Math.asin(Math.max(-1, Math.min(1, normal.dot(rightVec)))) * (180 / Math.PI);
+
+            // Animate 6 Wheels & Front/Rear Steering Pivots
+            const wheelRotDelta = -state.speed * dt * 3.4;
+            for (let i = 0; i < wheelMeshes.length; i++) {
+                wheelMeshes[i].rotation.x += wheelRotDelta;
+            }
+            for (let i = 0; i < steeringPivots.length; i++) {
+                steeringPivots[i].group.rotation.y = state.steerAngle * steeringPivots[i].dir;
+            }
+
+            // Pancam subtle scanning rotation
+            pancamHead.rotation.y = Math.sin(time * 0.0011) * 0.55;
+
+            // High-Gain Antenna Earth-Tracking Animation
+            if (state.transmitAnimTimer > 0) {
+                state.transmitAnimTimer -= dt;
+                hgaDish.rotation.y += dt * 4.5;
+            } else {
+                hgaDish.rotation.y = Math.sin(time * 0.0005) * 0.35;
+            }
+
+            // Robotic Arm (IDD) & Laser Beam Animation
+            if (state.isScanning) {
+                armShoulder.rotation.x += (-0.28 - armShoulder.rotation.x) * Math.min(1, dt * 6);
+                armElbow.rotation.x += (-0.32 - armElbow.rotation.x) * Math.min(1, dt * 6);
+                laserBeam.visible = true;
+                laserBeam.scale.x = 0.8 + Math.sin(time * 0.03) * 0.3;
+                laserBeam.scale.z = laserBeam.scale.x;
+                laserLight.intensity = 2.8 + Math.sin(time * 0.025) * 0.8;
+            } else {
+                armShoulder.rotation.x += (0.45 - armShoulder.rotation.x) * Math.min(1, dt * 5);
+                armElbow.rotation.x += (-1.15 - armElbow.rotation.x) * Math.min(1, dt * 5);
+                laserBeam.visible = false;
+                laserLight.intensity = 0;
+            }
+
+            // Wheel Dust Puffs
+            if (Math.abs(state.speed) > 1.0) {
+                dustSpawnAccum += dt * Math.abs(state.speed);
+                if (dustSpawnAccum > 0.38) {
+                    dustSpawnAccum = 0;
+                    // Rear left and rear right wheels
+                    wheelMeshes[2].getWorldPosition(tmpWheelPos);
+                    spawnWheelDust(tmpWheelPos, state.speed);
+                    wheelMeshes[5].getWorldPosition(tmpWheelPos);
+                    spawnWheelDust(tmpWheelPos, state.speed);
+                }
+            }
+
+            // Update active wheel dust puffs
+            for (let i = 0; i < wheelDustPool.length; i++) {
+                const p = wheelDustPool[i];
+                if (p.life > 0) {
+                    p.life -= dt * 1.45;
+                    p.mesh.position.x += p.vx * dt;
+                    p.mesh.position.y += p.vy * dt;
+                    p.mesh.position.z += p.vz * dt;
+                    p.mesh.scale.setScalar(0.6 + (1 - p.life) * 1.8);
+                    p.mesh.material.opacity = Math.max(0, p.life * 0.36);
+                    if (p.life <= 0) p.mesh.visible = false;
+                }
+            }
+        }
+
+        function updateSurvivalAndScience(dt) {
+            if (!state.started || state.gameOver) return;
+
+            // Solar Power Output (Watts) based on Dust Storm & Tilt
+            const tiltPenalty = Math.min(0.25, (Math.abs(state.pitchDeg) + Math.abs(state.rollDeg)) * 0.005);
+            const rawWatts = 148 * (1 - state.stormIntensity * 0.84) * (1 - tiltPenalty);
+            state.solarWatts = Math.max(12, Math.round(rawWatts));
+
+            // Battery Charge vs Drain
+            const solarChargePerSec = (state.solarWatts / 148) * 2.15;
+            let drainPerSec = 0.42; // Base avionics & thermal heaters
+            if (Math.abs(state.speed) > 0.25) {
+                drainPerSec += keys.boost ? 4.4 : 2.15;
+            }
+            if (state.headlightsOn) drainPerSec += 0.55;
+            if (state.isScanning) drainPerSec += 1.65;
+
+            // In Free Roam after victory, keep battery from killing player if they want to explore, or let it gently floor at 5%
+            state.battery = Math.min(100, state.battery + (solarChargePerSec - drainPerSec) * dt);
+
+            if (state.battery <= 0) {
+                if (state.freeRoam) {
+                    state.battery = 5;
+                } else {
+                    state.battery = 0;
+                    state.gameOver = true;
+                    state.isScanning = false;
+                    document.getElementById('scan-progress-box').classList.add('hidden');
+                    document.getElementById('go-samples').textContent = `${state.scannedCount} / ${poiList.length}`;
+                    document.getElementById('go-score').textContent = state.score;
+                    document.getElementById('gameover-screen').classList.remove('hidden');
+                }
+            }
+
+            // Low battery red vignette pulse
+            const lowBatEl = document.getElementById('lowbat-vignette');
+            if (state.battery < 20) {
+                lowBatEl.style.opacity = ((20 - state.battery) / 20 * 0.85).toFixed(2);
+            } else {
+                lowBatEl.style.opacity = '0';
+            }
+
+            // Active Scanning Progress
+            if (state.isScanning && state.scanTarget) {
+                state.scanProgress += dt / 2.6; // 2.6 seconds scan
+                if (state.scanProgress - state.lastScanBeep > 0.16) {
+                    state.lastScanBeep = state.scanProgress;
+                    audio.playScanPulse(state.scanProgress);
+                }
+                const pct = Math.min(100, Math.round(state.scanProgress * 100));
+                document.getElementById('scan-progress-bar').style.width = `${pct}%`;
+                document.getElementById('scan-percent-text').textContent = `${pct}%`;
+
+                if (state.scanProgress >= 1.0) {
+                    const target = state.scanTarget;
+                    target.scanned = true;
+                    target.ringMesh.material.color.setHex(0x34d399);
+                    target.ringMesh.material.opacity = 0.45;
+                    target.beamMesh.visible = false;
+
+                    state.scannedCount++;
+                    state.bufferMB += target.mb;
+                    state.score += target.points;
+                    state.isScanning = false;
+                    state.scanTarget = null;
+                    document.getElementById('scan-progress-box').classList.add('hidden');
+
+                    audio.playScanComplete();
+                    showToast(`Skanerlandi: ${target.name}! (+${target.mb} MB, +${target.points} ball)`, 'border-emerald-400/70');
+
+                    // Check Victory
+                    if (state.scannedCount >= poiList.length && !state.victoryShown) {
+                        state.victoryShown = true;
+                        setTimeout(() => {
+                            document.getElementById('vic-data').textContent = `${state.transmittedMB + state.bufferMB} MB`;
+                            document.getElementById('vic-score').textContent = state.score;
+                            document.getElementById('victory-screen').classList.remove('hidden');
+                        }, 900);
+                    }
+                }
+            }
+
+            // Proximity Radar Ping & Scan Prompt
+            const { poi, dist } = getNearestUnscannedPOI();
+            const scanBtn = document.getElementById('btn-scan-action');
+            if (poi && dist <= 8.5 && !state.isScanning) {
+                scanBtn.classList.remove('hidden');
+                document.getElementById('btn-scan-label').textContent = `${poi.name} — Skanerlash`;
+                audio.playProximityPing();
+            } else {
+                scanBtn.classList.add('hidden');
+            }
+
+            // Transmit Prompt
+            const txBtn = document.getElementById('btn-transmit-action');
+            if (state.bufferMB > 0) {
+                txBtn.classList.remove('hidden');
+                document.getElementById('btn-transmit-mb').textContent = state.bufferMB;
+            } else {
+                txBtn.classList.add('hidden');
+            }
+        }
+
+        function updateCameraAndEnvironment(dt, time) {
+            // Smoothly re-center camera behind rover when driving and not dragging
+            if (!isDraggingCam && Math.abs(state.speed) > 0.8 && (performance.now() - lastManualCamTime > 1600)) {
+                const desiredYaw = state.heading + Math.PI;
+                let diff = desiredYaw - camYaw;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                camYaw += diff * Math.min(1, dt * 2.2);
+            }
+
+            // Orbital offset around rover
+            const horizDist = Math.cos(camPitch) * camDist;
+            const vertDist = Math.sin(camPitch) * camDist;
+            const camX = state.x - Math.sin(camYaw) * horizDist;
+            const camZ = state.z - Math.cos(camYaw) * horizDist;
+            let camY = roverGroup.position.y + 1.45 + vertDist;
+
+            // Never clip below Martian terrain
+            const terrainAtCam = getTerrainHeight(camX, camZ);
+            if (camY < terrainAtCam + 1.15) camY = terrainAtCam + 1.15;
+
+            camera.position.lerp(new THREE.Vector3(camX, camY, camZ), Math.min(1, dt * 10));
+            camera.lookAt(state.x, roverGroup.position.y + 1.15, state.z);
+
+            // Keep sky dome & shadow frustum centered near rover
+            skyMesh.position.copy(roverGroup.position);
+            sunLight.position.set(state.x + 65, roverGroup.position.y + 80, state.z - 45);
+            sunLight.target.position.copy(roverGroup.position);
+
+            // Animate drifting Martian dust particles around rover
+            const posArr = dustGeo.attributes.position.array;
+            const windSpeed = 3.2 + state.stormIntensity * 19.0;
+            for (let i = 0; i < posArr.length; i += 3) {
+                posArr[i] += windSpeed * dt;
+                posArr[i + 2] += windSpeed * 0.35 * dt;
+                // Wrap around rover
+                if (posArr[i] > state.x + 45) posArr[i] -= 90;
+                if (posArr[i] < state.x - 45) posArr[i] += 90;
+                if (posArr[i + 2] > state.z + 45) posArr[i + 2] -= 90;
+                if (posArr[i + 2] < state.z - 45) posArr[i + 2] += 90;
+                posArr[i + 1] = roverGroup.position.y + ((posArr[i + 1] - roverGroup.position.y + 22) % 22);
+            }
+            dustGeo.attributes.position.needsUpdate = true;
+
+            // Pulse unscanned POI rings
+            const pulse = 1 + Math.sin(time * 0.005) * 0.08;
+            for (let i = 0; i < poiList.length; i++) {
+                if (!poiList[i].scanned) {
+                    poiList[i].ringMesh.scale.set(pulse, pulse, 1);
+                }
+            }
+        }
+
+        function updateHUD(time) {
+            if (!state.started) return;
+
+            // Battery
+            const batPct = Math.max(0, state.battery);
+            document.getElementById('hud-battery-text').textContent = `${batPct.toFixed(1)}%`;
+            const batBar = document.getElementById('hud-battery-bar');
+            batBar.style.width = `${batPct}%`;
+            if (batPct > 45) {
+                batBar.className = 'bar-smooth h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300';
+                document.getElementById('hud-battery-text').className = 'font-mono-tech font-bold text-emerald-300';
+            } else if (batPct > 20) {
+                batBar.className = 'bar-smooth h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300';
+                document.getElementById('hud-battery-text').className = 'font-mono-tech font-bold text-amber-300';
+            } else {
+                batBar.className = 'bar-smooth h-full rounded-full bg-gradient-to-r from-rose-600 to-red-400';
+                document.getElementById('hud-battery-text').className = 'font-mono-tech font-bold text-rose-400 animate-pulse';
+            }
+
+            // Solar & Weather
+            document.getElementById('hud-solar').textContent = state.solarWatts;
+            const stormEl = document.getElementById('hud-storm-status');
+            stormEl.textContent = state.stormPhase;
+            stormEl.className = state.stormPhase === 'Chang bo\'roni!'
+                ? 'font-mono-tech text-xs sm:text-sm font-bold text-rose-400 mt-0.5 truncate animate-pulse'
+                : (state.stormPhase === 'Ogohlantirish'
+                    ? 'font-mono-tech text-xs sm:text-sm font-bold text-amber-300 mt-0.5 truncate'
+                    : 'font-mono-tech text-xs sm:text-sm font-bold text-sky-300 mt-0.5 truncate');
+
+            // Pitch, Roll & Horizon
+            document.getElementById('hud-pitch').textContent = `${state.pitchDeg.toFixed(1)}°`;
+            document.getElementById('hud-roll').textContent = `${state.rollDeg.toFixed(1)}°`;
+            document.getElementById('hud-coords').textContent = `${Math.round(state.x)}m, ${Math.round(state.z)}m`;
+            const horizonPlane = document.getElementById('horizon-plane');
+            horizonPlane.style.transform = `translateY(${state.pitchDeg * 0.7}px) rotate(${-state.rollDeg}deg)`;
+
+            // Speed (scaled to realistic-feeling km/h display)
+            const kmh = Math.abs(state.speed) * 2.4;
+            document.getElementById('hud-speed').textContent = kmh.toFixed(1);
+
+            // Science Counters
+            document.getElementById('hud-samples-badge').textContent = `${state.scannedCount} / ${poiList.length}`;
+            document.getElementById('hud-buffer').textContent = `${state.bufferMB} MB`;
+            document.getElementById('hud-transmitted').textContent = `${state.transmittedMB} MB`;
+            document.getElementById('hud-score').textContent = state.score;
+
+            // Update Objective text dynamically
+            const objEl = document.getElementById('hud-objective');
+            if (state.scannedCount >= poiList.length) {
+                objEl.textContent = state.bufferMB > 0
+                    ? 'Barcha namunalar skanerlandi! [R] bosib qolgan ma\'lumotlarni Yerga uzating.'
+                    : 'Barcha namunalar tadqiq qilindi! Meridiani Planum bo\'ylab erkin sayohat qiling.';
+            } else {
+                const { poi, dist } = getNearestUnscannedPOI();
+                if (poi) {
+                    objEl.textContent = `Eng yaqin namuna: ${poi.name} (${Math.round(dist)} m). Radardagi moviy nuqtaga boring.`;
+                }
+            }
+
+            drawRadar(time);
+        }
+
+        function animate(time) {
+            requestAnimationFrame(animate);
+            const dt = Math.min(0.05, (time - lastTime) / 1000 || 0.016);
+            lastTime = time;
+
+            if (state.started) {
+                updateStormCycle(dt);
+                updateRoverPhysics(dt, time);
+                updateSurvivalAndScience(dt);
+                audio.updateContinuous(state.speed / 10, state.stormIntensity);
+            } else {
+                // Slow cinematic orbit on Start Screen
+                camYaw += dt * 0.16;
+                pancamHead.rotation.y = Math.sin(time * 0.001) * 0.4;
+            }
+
+            updateCameraAndEnvironment(dt, time);
+            updateHUD(time);
+            renderer.render(scene, camera);
+        }
+
+        // =========================================================================
+        // 12. ENTRY POINT ON WINDOW LOAD
+        // =========================================================================
+        window.onload = function() {
+            try {
+                initThree();
+                setupInputs();
+                lastTime = performance.now();
+                animate(lastTime);
+            } catch (err) {
+                console.error('O\'yinni ishga tushirishda xatolik:', err);
+            }
+        };
+    })();
+    </script>
+</body>
+</html>
