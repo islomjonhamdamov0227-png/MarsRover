@@ -1733,8 +1733,10 @@
 
             // HUD Buttons
             document.getElementById('btn-start-mission').addEventListener('click', () => {
-                audio.init();
-                audio.resume();
+try {
+    audio.init();
+    audio.resume();
+} catch (e) {}
                 document.getElementById('start-screen').classList.add('hidden');
                 resetMission();
                 // Auto-enable touch pad on small screens
